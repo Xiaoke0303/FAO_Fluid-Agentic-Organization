@@ -215,7 +215,45 @@ ROLE-CONTRACT 提供收口资格；CORRECTION-WRITEBACK 负责把可沉淀的错
 
 ---
 
-## 十二、建议模板
+## 十二、执行组件（通用纠错台账）
+
+> 2026-10-09 新增。本节将上述协议对应到可执行组件 `scripts/correction-ledger.py`。
+
+**组件职责**：错误事件登记与持久化、状态转换校验、重复事件关联、修正版本与适用节点关联、节点加载/验证登记、关闭条件强制执行、写入原子性。
+
+**协议 ↔ 组件对应**：
+
+| 协议环节（§五 最小流程） | 组件命令 | 谁触发 | 谁执行 | 谁判断 |
+|---|---|---|---|---|
+| 1 错误识别 | `register`（--node --kind --summary --evidence） | 节点（模型主动调用，或宿主钩子） | 组件（结构校验+指纹关联） | 组件 |
+| 2 错误分型+根因 | `evaluate`（--root-cause --decision fix/no-fix） | 节点 + 人工确认点 | 组件（转换合法性） | **修正决策由人工判断点批准**；no-fix 结案必须 --confirm-by |
+| 3-4 修正表达+保存 | `fix`（--ref 版本标识） | 节点 | 组件（pending_load 校验） | 人工（fix.ref 的代码审查） |
+| 5 节点加载 | `node-load`（--node --evidence） | 各节点分别登记 | 组件 | 节点自证 + 人类抽查 |
+| 6 验证 | `node-verify`（--result pass/fail） | 各节点分别登记 | 组件（fail 自动 blocked） | 节点自证 + 人类审核（L4/L5 要求） |
+| 关闭条件 | `close` | 任意登记方 | 组件（拒绝条件见下） | 组件强制 |
+
+**组件强制的关闭条件**（不满足即拒绝，不假关闭）：
+- 状态必须为 pending_verify；
+- fix.ref 存在；
+- 全部适用节点 loaded 且 verified=pass 且各自有验证证据引用；
+- no-fix 路径：evaluation.no_fix_reason + confirmed_by 缺一不可。
+
+**状态词表**（沿用本节与现有术语，不另造）：registered（已登记）→ evaluating（待评估）→ pending_fix（待修正）→ pending_load（待加载）→ pending_verify（待验证）→ closed（已关闭）；blocked（受阻）为平行状态，可经 resume 回 evaluating。
+
+**人工判断点**（程序不自动批准）：
+1. 修正决策批准（进入 pending_fix 前的人类确认，由工作流约定执行）；
+2. no-fix 结案确认（--confirm-by 强制）；
+3. 行为验证证据审核（节点自报 verified 不构成 L4，按 RUNTIME-CONFORMANCE-PROTOCOL 升级）。
+
+**信任边界**（组件不保证）：
+- who/by 字段为自报身份，无认证；
+- evidence 为引用，组件不验证引用目标内容；
+- 组件不执行行为约束（如"不猜测指令""2 次熔断"），那些由 FAILURE-PROTOCOL 与节点注入层执行，组件只记录其状态证据；
+- 节点自报 verified 后，L4/L5 仍需人类审核与可回放证据。
+
+**存储与实例边界**：ledger 数据（.fao-corrections/）为节点实例数据，已入 .gitignore，不入仓；组件脚本与测试入仓。各节点各自维护本节点 ledger。
+
+## 十三、建议模板
 
 ```markdown
 # Correction Record
@@ -280,6 +318,7 @@ ROLE-CONTRACT 提供收口资格；CORRECTION-WRITEBACK 负责把可沉淀的错
 
 ---
 
-*版本：v1.0*  
+*版本：v1.1*  
+*更新说明：§十二 增加执行组件 correction-ledger.py 的协议对应、人工判断点、信任边界与存储边界（2026-10-09 工程迭代）。*  
 *所属模块：Continuity / Correction*  
 *承接元动作：纠错、写回*

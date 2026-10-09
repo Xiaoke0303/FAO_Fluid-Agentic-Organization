@@ -122,6 +122,12 @@
 4. **OpenClaw Runtime Conformance**: L0 Documented [verified]；L1–L5 [unverified]（无 runtime-specific 探针/负向测试证据）
 5. **OpenClaw External Write Gate**: 2026-10-03 查阅的官方活文档（https://docs.openclaw.ai/tools/exec）显示 OpenClaw 存在通用执行策略机制（`tools.exec.mode` 五级），但本轮所查资料未确认 Git push 专用授权机制。本节点（v2026.4.14）未显式配置执行策略，该版本默认行为 [待核]。仓库 scripts/external-write-gate.sh 为针对 Git push 的本地补充护栏（协作护栏，非独立强制边界）；通用执行审批能否覆盖同场景，取决于版本、配置与入口。
 6. **Sub-agent 上下文**：2026-10-06 查阅的官方活文档（https://docs.openclaw.ai/concepts/session-tool）描述：非线程 spawn 默认使用隔离上下文；可通过 `context: "fork"` 显式请求继承，文档列明的条件包括 `runtime: "subagent"` 且与请求者为同一 agent。线程绑定场景另受其默认上下文策略影响（`threadBindings.defaultSpawnContext`，默认 `fork`）。此为官方设计说明，不证明本节点旧版本或既往调用的实际行为。"隔离上下文"指会话上下文隔离，不指文件系统隔离、权限隔离或跨组读取已被阻止；具体一次调用是否继承父历史，取决于实际调用参数与记录。
+7. **纠错闭环接入路径**（2026-10-09 起）：
+   - 实现机制：通用组件 `scripts/correction-ledger.py`（CLI 状态机，协议对应见 CORRECTION-WRITEBACK.md §十二）。
+   - 真实触发方式（当前唯一已验证）：模型主动调用 CLI。限制：依赖模型遵守，**不保证捕获所有错误**——模型未登记的错误不在台账内，此为当前已知捕获缺口。
+   - 宿主钩子候选：`after_tool_call`（工具错误捕获点）。来源性质：PR #27 对 `v2026.8.1-beta.2` 的源码核验声称（2026-08，该 PR 已关闭未合并）；本节点 v2026.4.14 无此钩子；启用前需在新版节点独立复核（[待核]）。
+   - 安装 ≠ 行为验证：组件存在与 CLI 可用仅证明实现机制；节点调用组件的探针（`list`/`show` 回读）证明安装；行为验证（真实故障登记→关闭全链）才是生效证据，符合性按 RUNTIME-CONFORMANCE-PROTOCOL 分级声明，不因本文件存在而提高。
+   - 语音案例（stt-failure）为首个验收探针；真实通道行为留节点部署验收。
 
 ---
 

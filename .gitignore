@@ -32,6 +32,9 @@ skills/
 memory/.dreams/*.json
 memory/.dreams/*.jsonl
 
+# Correction ledger instance data (node-local, mirrors AGENTS.md/memory policy)
+.fao-corrections/
+
 # Sensitive files
 cookies.json
 .env
