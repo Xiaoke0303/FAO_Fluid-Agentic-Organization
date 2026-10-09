@@ -234,8 +234,9 @@ ROLE-CONTRACT 提供收口资格；CORRECTION-WRITEBACK 负责把可沉淀的错
 
 **组件强制的关闭条件**（不满足即拒绝，不假关闭）：
 - 状态必须为 pending_verify；
-- fix.ref 存在；
-- 全部适用节点 loaded 且 verified=pass 且各自有验证证据引用；
+- fix.ref 存在且**不可变更**（fix 一次性；修正版本变化须开新事件并复用指纹关联，旧加载/验证记录不随版本迁移）；
+- 全部适用节点 loaded 且 verified=pass（节点自证）且**human_review=pass（人工审核，独立记录：human_review_by + 审核证据引用）**——节点自报验证成功 ≠ 人工审核通过；
+- 经 add-node 扩大适用范围时，状态回落 pending_load，新节点须重新走加载+验证+审核；
 - no-fix 路径：evaluation.no_fix_reason + confirmed_by 缺一不可。
 
 **状态词表**（沿用本节与现有术语，不另造）：registered（已登记）→ evaluating（待评估）→ pending_fix（待修正）→ pending_load（待加载）→ pending_verify（待验证）→ closed（已关闭）；blocked（受阻）为平行状态，可经 resume 回 evaluating。
@@ -246,12 +247,38 @@ ROLE-CONTRACT 提供收口资格；CORRECTION-WRITEBACK 负责把可沉淀的错
 3. 行为验证证据审核（节点自报 verified 不构成 L4，按 RUNTIME-CONFORMANCE-PROTOCOL 升级）。
 
 **信任边界**（组件不保证）：
-- who/by 字段为自报身份，无认证；
+- who/by 字段为自报身份，无认证（human_review_by 亦然——人工审核的效力依赖审核流程而非字段本身）；
 - evidence 为引用，组件不验证引用目标内容；
 - 组件不执行行为约束（如"不猜测指令""2 次熔断"），那些由 FAILURE-PROTOCOL 与节点注入层执行，组件只记录其状态证据；
-- 节点自报 verified 后，L4/L5 仍需人类审核与可回放证据。
+- 节点自报 verified 后，L4/L5 仍需可回放证据+人类审核；
+- **统一能力声明：台账组件校验记录、状态转换和证据关联；不能证明证据内容真实，不能保证所有错误被自动捕获。**
 
 **存储与实例边界**：ledger 数据（.fao-corrections/）为节点实例数据，已入 .gitignore，不入仓；组件脚本与测试入仓。各节点各自维护本节点 ledger。
+
+**部署与验收**（仓库内完整说明，不依赖仓库外材料）：
+
+- 安装与依赖：Python 3.8+，零第三方依赖；组件随仓库到位于 `scripts/correction-ledger.py`。
+- 实例数据路径：`.fao-corrections/ledger.json`（节点本地，gitignored；多节点各自维护，不共享）。
+- CLI 调用示例：
+  ```bash
+  python3 scripts/correction-ledger.py register --node <节点标识> --kind stt-failure \
+    --summary "脱敏摘要（≤200字符）" --evidence "路径#锚点" --by <操作者>
+  python3 scripts/correction-ledger.py evaluate <ID> --root-cause "..." --decision fix \
+    --reason "..." --nodes <n1> <n2> --by <操作者>
+  python3 scripts/correction-ledger.py fix <ID> --ref <版本标识> --by <操作者>
+  python3 scripts/correction-ledger.py node-load <ID> --node <n> --evidence "..." --by <操作者>
+  python3 scripts/correction-ledger.py node-verify <ID> --node <n> --result pass --evidence "..." --by <操作者>
+  python3 scripts/correction-ledger.py node-review <ID> --node <n> --result pass --evidence "..." --by <人工审核者>
+  python3 scripts/correction-ledger.py close <ID> --by <操作者>
+  python3 scripts/correction-ledger.py list --state pending_verify
+  ```
+- 节点接入：AGENTS.md（实例文件，节点本地）写入纠错接入段，引用本协议与本组件；模板中的节点标识/路径须实例化，合并而非覆盖本地专属段。
+- 加载方式：AGENTS.md 修改后新 session 生效；ledger 组件为 CLI，无守护进程，调用即执行。
+- 验收步骤（逐步执行并留证）：
+  - A 组件能运行：`bash tests/test-correction-ledger.sh` 全过；
+  - B 节点确实调用：`register` 一条探针事件 + `list` 回读；
+  - C 修正改变行为：模拟低可信输入/连续失败场景，确认节点行为受约束，`node-verify`+`node-review` 登记证据后 `close`。
+- 回滚：删除本节点 `.fao-corrections/` 数据，还原 AGENTS.md 备份；未验收事件保持未关闭状态，标注 `[not_completed]`，不宣称闭环已生效。
 
 ## 十三、建议模板
 

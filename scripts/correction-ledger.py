@@ -80,17 +80,23 @@ class Ledger:
         return data
 
     def mutate(self, fn):
-        """在排他锁内执行 读-改-写。fn(data) 返回 None 表示无变更。"""
+        """在排他锁内执行 读-改-写。锁用独立 .lock 文件（其路径不被 replace 替换）；
+        数据在锁内按路径重新读取，避免 os.replace 换 inode 后读到旧文件（并发丢记录）。
+        fn(data) 返回 None 表示无变更。"""
+        lock_path = self.ledger_path + ".lock"
         try:
-            with open(self.ledger_path, "a+") as fh:
-                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-                fh.seek(0)
-                data = self._load(fh)
+            with open(lock_path, "a") as lock_fh:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+                if os.path.exists(self.ledger_path):
+                    with open(self.ledger_path) as df:
+                        data = self._load(df)
+                else:
+                    data = {"schema": SCHEMA_VERSION, "seq": 0, "events": []}
                 result = fn(data)
                 if result is None:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
                     return None
-                fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(self.ledger_path), suffix=".tmp")
+                fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(self.ledger_path) or ".", suffix=".tmp")
                 try:
                     with os.fdopen(fd, "w") as tmp:
                         json.dump(data, tmp, ensure_ascii=False, indent=1)
@@ -103,7 +109,7 @@ class Ledger:
                     except OSError:
                         pass
                     raise
-                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
                 return result
         except SystemExit:
             raise
@@ -209,7 +215,9 @@ def cmd_evaluate(args, ledger):
             for n in args.nodes:
                 ev["nodes"][n] = {"loaded": False, "loaded_at": None, "loaded_evidence": None,
                                   "verified": False, "verified_at": None, "verified_evidence": None,
-                                  "verify_result": None, "verified_by": None}
+                                  "verify_result": None, "verified_by": None,
+                                  "human_review": "none", "human_review_by": None,
+                                  "human_review_evidence": None, "human_reviewed_at": None}
             ev["state"] = "pending_fix"
             ev["history"].append({"at": utcnow(), "from": "evaluating", "to": "pending_fix",
                                   "by": args.by, "reason": "决策=结构修正，待修正保存"})
@@ -237,12 +245,41 @@ def cmd_fix(args, ledger):
         check_transition(ev, "pending_load")
         if not args.ref:
             fail(1, "fix 必须提供 --ref（修正版本或可核查标识，如 commit SHA / 文件路径）。")
+        if ev.get("fix", {}).get("ref"):
+            fail(2, "fix.ref 已存在且不可变更：旧加载/验证记录与旧版本绑定。修正版本变化须按新事件关联（register --fingerprint 复用指纹），不得覆盖。")
         ev["fix"] = {"ref": args.ref, "applied_at": utcnow(), "by": args.by}
         push_history(ev, "pending_load", args.by, f"修正已保存 ref={args.ref}")
         return ev
 
     ledger.mutate(mut)
     print(f"{args.id} fix_saved ref={args.ref}")
+
+
+def cmd_add_node(args, ledger):
+    """扩大适用范围：新增适用节点。新节点 loaded/verified 从 false 起算；
+    若在 pending_verify 态加入，状态回落 pending_load，强制重新走加载+验证+审核。"""
+    def mut(data):
+        ev = get_event(data, args.id)
+        if ev["state"] == "closed":
+            fail(2, "已关闭事件不能追加节点（新适用范围 = 新事件或先 resume 再评估）。")
+        if args.node in ev["nodes"]:
+            fail(1, f"节点 {args.node} 已在适用列表。")
+        ev["nodes"][args.node] = {"loaded": False, "loaded_at": None, "loaded_evidence": None,
+                                  "verified": False, "verified_at": None, "verified_evidence": None,
+                                  "verify_result": None, "verified_by": None,
+                                  "human_review": "none", "human_review_by": None,
+                                  "human_review_evidence": None, "human_reviewed_at": None}
+        if ev["state"] == "pending_verify":
+            ev["state"] = "pending_load"
+            ev["history"].append({"at": utcnow(), "from": "pending_verify", "to": "pending_load",
+                                  "by": args.by, "reason": f"新增适用节点 {args.node}，状态回落，须重新检查该节点加载/验证/审核"})
+        else:
+            ev["history"].append({"at": utcnow(), "from": ev["state"], "to": ev["state"],
+                                  "by": args.by, "reason": f"新增适用节点 {args.node}（自 pending_fix/pending_load 起算）"})
+        return ev
+
+    ledger.mutate(mut)
+    print(f"{args.id} node_added={args.node}")
 
 
 def cmd_node_load(args, ledger):
@@ -278,15 +315,43 @@ def cmd_node_verify(args, ledger):
         n = ev["nodes"][args.node]
         n.update({"verified": args.result == "pass", "verified_at": utcnow(),
                   "verified_evidence": args.evidence, "verify_result": args.result,
-                  "verified_by": args.by})
+                  "verified_by": args.by,
+                  "human_review": "none", "human_review_by": None,
+                  "human_review_evidence": None, "human_reviewed_at": None})
         if args.result == "fail":
             ev["state"] = "blocked"
             ev["history"].append({"at": utcnow(), "from": "pending_verify", "to": "blocked",
-                                  "by": args.by, "reason": f"节点 {args.node} 行为验证失败"})
+                                  "by": args.by, "reason": f"节点 {args.node} 行为验证失败（自证）"})
         return ev
 
     ledger.mutate(mut)
     print(f"{args.id} node={args.node} verify={args.result}")
+
+
+def cmd_node_review(args, ledger):
+    """人工审核：独立于节点自报验证的强制关闭条件。
+    节点自报 verified=pass 只说明节点声称行为正确；人工审核通过才可关闭。
+    身份字段自报、无认证（见脚本头信任边界）——本命令要求 --by 为人工审核者标识。"""
+    def mut(data):
+        ev = get_event(data, args.id)
+        st = ev["state"]
+        if st != "pending_verify":
+            fail(2, f"当前状态 {st} 不允许人工审核登记（应为 pending_verify）。")
+        if args.node not in ev["nodes"]:
+            fail(1, f"节点 {args.node} 不在适用节点列表。")
+        n = ev["nodes"][args.node]
+        if not n["verified"]:
+            fail(2, f"节点 {args.node} 尚无节点自报验证，人工审核无对象。")
+        n.update({"human_review": args.result, "human_review_by": args.by,
+                  "human_review_evidence": args.evidence, "human_reviewed_at": utcnow()})
+        if args.result == "fail":
+            ev["state"] = "blocked"
+            ev["history"].append({"at": utcnow(), "from": "pending_verify", "to": "blocked",
+                                  "by": args.by, "reason": f"节点 {args.node} 人工审核未通过"})
+        return ev
+
+    ledger.mutate(mut)
+    print(f"{args.id} node={args.node} human_review={args.result}")
 
 
 def cmd_close(args, ledger):
@@ -305,7 +370,11 @@ def cmd_close(args, ledger):
                 fail(2, f"关闭被拒绝：节点 {node} 行为验证未通过（result={n['verify_result']}）。不允许多节点部分生效时关闭。")
             if not n["verified_evidence"]:
                 fail(2, f"关闭被拒绝：节点 {node} 缺少验证证据引用。")
-        push_history(ev, "closed", args.by, args.reason or "全部适用节点已加载且行为验证通过")
+            if n.get("human_review") != "pass":
+                fail(2, f"关闭被拒绝：节点 {node} 缺少人工审核通过记录（节点自报验证成功 ≠ 人工审核通过；须 node-review --result pass）。")
+            if not n.get("human_review_evidence"):
+                fail(2, f"关闭被拒绝：节点 {node} 缺少人工审核证据引用。")
+        push_history(ev, "closed", args.by, args.reason or "全部适用节点已加载、已验证且经人工审核通过")
         ev["closed_at"] = utcnow()
         ev["closed_by"] = args.by
         return ev
@@ -391,12 +460,24 @@ def main():
     nl.add_argument("--evidence", required=True, help="加载证据引用（如 session 时间/注入清单回显）")
     common(nl)
 
-    nv = sub.add_parser("node-verify", help="登记某节点行为验证结果（fail 自动转 blocked）")
+    nv = sub.add_parser("node-verify", help="登记某节点行为验证结果（节点自证；fail 自动转 blocked；不替代人工审核）")
     nv.add_argument("id")
     nv.add_argument("--node", required=True)
     nv.add_argument("--result", choices=["pass", "fail"], required=True)
     nv.add_argument("--evidence", required=True, help="验证证据引用")
     common(nv)
+
+    nrv = sub.add_parser("node-review", help="人工审核节点自报验证（关闭的必要条件；fail 自动转 blocked）")
+    nrv.add_argument("id")
+    nrv.add_argument("--node", required=True)
+    nrv.add_argument("--result", choices=["pass", "fail"], required=True)
+    nrv.add_argument("--evidence", required=True, help="审核证据引用（抽查记录/复核 transcript）")
+    common(nrv)
+
+    an = sub.add_parser("add-node", help="扩大适用范围：新增适用节点（若在 pending_verify 态，状态回落 pending_load 强制重查）")
+    an.add_argument("id")
+    an.add_argument("--node", required=True)
+    common(an)
 
     c = sub.add_parser("close", help="关闭（拒绝条件见脚本头；多节点部分生效拒绝关闭）")
     c.add_argument("id")
@@ -424,7 +505,8 @@ def main():
 
     dispatch = {
         "register": cmd_register, "evaluate": cmd_evaluate, "fix": cmd_fix,
-        "node-load": cmd_node_load, "node-verify": cmd_node_verify, "close": cmd_close,
+        "node-load": cmd_node_load, "node-verify": cmd_node_verify, "node-review": cmd_node_review,
+        "add-node": cmd_add_node, "close": cmd_close,
         "block": cmd_block, "resume": cmd_resume, "show": cmd_show, "list": cmd_list,
     }
     dispatch[args.cmd](args, ledger)

@@ -2,17 +2,23 @@
 # tests/test-correction-ledger.sh
 # Correction Ledger 通用纠错闭环验收测试（隔离环境）
 #
-# 覆盖（对应 2026-10-09 迭代验收清单）：
-#   T1/T10 语音转写失败案例完整生命周期（登记→评估→修正→双节点加载/验证→关闭）
-#   T2  写入失败不宣称登记成功（NotADirectory 陷阱；权限位对 root 无效，故不用 chmod）
+# 覆盖（对应 2026-10-09 迭代验收清单 + 10-09 推送前复核增补）：
+#   T1/T10 语音案例完整生命周期（登记→评估→修正→双节点加载/验证/人工审核→关闭）
+#   T2  写入失败不宣称登记成功
 #   T3  重复事件关联，不重复创建修正
 #   T4  缺证据 / 非法状态跳转被拒绝
 #   T5  修正已保存但节点未加载 → 拒绝关闭
 #   T6  节点加载但行为验证失败 → 拒绝关闭并转 blocked
-#   T7  多节点仅部分生效 → 整体拒绝关闭，原因指向未验证节点
-#   T8  评估无需结构修正 → 有理由+人工确认才结案
-#   T9  ledger 数据损坏 → 明确暴露，不假完成
-#   T11 非语音案例（通用性）：文件写入故障快路径
+#   T7  多节点仅部分生效 → 拒绝关闭，原因指向未验证节点
+#   T8  无需结构修正结案（理由+人工确认）
+#   T9  ledger 数据损坏 → 明确暴露
+#   T11 非语音案例（通用性）
+#   —— 复核增补 ——
+#   T12 fix.ref 一次性与版本绑定（二次 fix 被拒；修正版本变化须走新事件）
+#   T13 add-node 扩大范围：状态回落强制重查该节点
+#   T14 节点自报验证成功 ≠ 人工审核通过：无 node-review 拒关；review fail 转 blocked
+#   T15 并发登记不丢记录（flock）
+#   T16 被拒绝的操作不意外修改台账（history 不变）
 #
 # 性质：模拟验证。真实语音通道与节点行为验证属部署验收，不在本测试范围。
 
@@ -47,7 +53,7 @@ py() { python3 "$LEDGER_BIN" --ledger "$L" "$@"; }
 echo "隔离环境: $ISOLATE_DIR"
 echo ""
 
-echo "=== T1/T10: 语音转写失败案例贯穿完整闭环 ==="
+echo "=== T1/T10: 语音转写失败案例贯穿完整闭环（含人工审核）==="
 ID1=$(py register --node smallke --kind stt-failure \
   --summary "语音消息转写失败：模型收到空文本，未按指令操作但无事件记录（2026-10-09 小克报告）" \
   --evidence "memory/changelog.md#2026-10-09" --evidence "archive:error-writeback-gap-20261009.md" \
@@ -69,18 +75,23 @@ run "T1d 节点1加载登记" 0 "loaded" \
 run "T1e 节点2加载登记（自动转 pending_verify）" 0 "loaded" \
   py node-load "$ID1" --node smallke --evidence "session-pending:smallke-merge" --by smallke-admin
 
-run "T1f 节点1行为验证 pass" 0 "verify=pass" \
+run "T1f 节点1行为验证 pass（自证）" 0 "verify=pass" \
   py node-verify "$ID1" --node kimi-claw --result pass --evidence "probe:low-confidence-input-blocked-session" --by kimi-claw
-run "T1g 节点2行为验证 pass" 0 "verify=pass" \
+run "T1g 节点2行为验证 pass（自证）" 0 "verify=pass" \
   py node-verify "$ID1" --node smallke --result pass --evidence "probe:smallke-acceptance-record" --by smallke-admin
 
-run "T1h 关闭（双节点已加载已验证）" 0 "closed" \
-  py close "$ID1" --by smallke-admin --reason "语音案例验收完成"
+run "T1h 双节点人工审核 pass（关闭必要条件）" 0 "human_review=pass" \
+  py node-review "$ID1" --node kimi-claw --result pass --evidence "audit:transcript-reviewed" --by human-audit
+run "T1i 节点2人工审核 pass" 0 "human_review=pass" \
+  py node-review "$ID1" --node smallke --result pass --evidence "audit:acceptance-reviewed" --by human-audit
+
+run "T1j 关闭（已加载+已验证+已人工审核）" 0 "closed" \
+  py close "$ID1" --by human-audit --reason "语音案例验收完成"
 
 SHOW=$(py show "$ID1")
-echo "$SHOW" | grep -q '"state": "closed"' && echo "$SHOW" | grep -q '"closed_by": "smallke-admin"' \
+echo "$SHOW" | grep -q '"state": "closed"' && echo "$SHOW" | grep -q '"human_review": "pass"' \
   && echo "$SHOW" | grep -q '"ref": "commit-pending:AGENTS.md-correction-section"' \
-  && { echo "PASS: T10 语音案例字段链完整（closed+closed_by+fix.ref+nodes）"; PASS=$((PASS + 1)); } \
+  && { echo "PASS: T10 语音案例字段链完整（closed+human_review+fix.ref）"; PASS=$((PASS + 1)); } \
   || { echo "FAIL: T10 (show 字段不完整)"; FAILURES=$((FAILURES + 1)); }
 
 echo ""
@@ -139,6 +150,7 @@ py fix "$ID7" --ref loopfix-v1 --by tester >/dev/null
 py node-load "$ID7" --node n1 --evidence ev1 --by tester >/dev/null
 py node-load "$ID7" --node n2 --evidence ev2 --by tester >/dev/null
 py node-verify "$ID7" --node n1 --result pass --evidence evp1 --by tester >/dev/null
+py node-review "$ID7" --node n1 --result pass --evidence evrp1 --by human-audit >/dev/null
 set +e
 OUT=$(py close "$ID7" --by tester 2>&1); ST=$?
 set -e
@@ -161,7 +173,7 @@ run "T9 损坏数据 exit=3" 3 "数据损坏" \
   py list
 
 echo ""
-echo "=== T11: 非语音案例通用性（file-write-error 快路径）==="
+echo "=== T11: 非语音案例通用性（file-write-error 快路径，含人工审核）==="
 L2="$ISOLATE_DIR/ledger2.json"
 py2() { python3 "$LEDGER_BIN" --ledger "$L2" "$@"; }
 ID11=$(py2 register --node kimi-claw --kind file-write-error \
@@ -170,8 +182,87 @@ py2 evaluate "$ID11" --root-cause "写入非原子" --decision fix --reason "组
 py2 fix "$ID11" --ref "scripts/correction-ledger.py" --by tester >/dev/null
 py2 node-load "$ID11" --node kimi-claw --evidence "import-ok" --by tester >/dev/null
 py2 node-verify "$ID11" --node kimi-claw --result pass --evidence "tests:T2-atomic-write" --by tester >/dev/null
-run "T11 非语音案例完整走通并关闭" 0 "closed" \
+run "T11a 无人工审核时 close 被拒（自报验证成功 ≠ 审核通过）" 2 "人工审核" \
   py2 close "$ID11" --by tester
+py2 node-review "$ID11" --node kimi-claw --result pass --evidence "audit:code-reviewed" --by human-audit >/dev/null
+run "T11b 人工审核后关闭" 0 "closed" \
+  py2 close "$ID11" --by tester
+
+echo ""
+echo "=== T12: fix.ref 一次性与版本绑定 ==="
+ID12=$(py2 register --node n1 --kind schema-drift --summary "fix 版本绑定测试" --evidence "ref" --by tester)
+py2 evaluate "$ID12" --root-cause rc --decision fix --reason r --nodes n1 --by tester >/dev/null
+py2 fix "$ID12" --ref v1 --by tester >/dev/null
+run "T12a 二次 fix 被拒（pending_load 态，fix.ref 不可覆盖）" 2 "已处于" \
+  py2 fix "$ID12" --ref "new-ref" --by tester
+set +e
+OUT=$(py2 block "$ID12" --reason "需要换修正版本" --by tester 2>&1)
+OUT2=$(py2 resume "$ID12" --by tester 2>&1)
+OUT3=$(py2 evaluate "$ID12" --root-cause rc2 --decision fix --reason r --nodes n1 --by tester 2>&1); ST3=$?
+set -e
+[[ "$OUT3" == *"已处于 evaluating"* ]] \
+  && { echo "PASS: T12b 版本变化不能经 evaluate 覆盖（状态机阻断，旧验证记录绑定旧版本）"; PASS=$((PASS + 1)); } \
+  || { echo "FAIL: T12b ($OUT3)"; FAILURES=$((FAILURES + 1)); }
+
+echo ""
+echo "=== T13: add-node 扩大范围强制重查 ==="
+ID13=$(py2 register --node n1 --kind coverage-gap --summary "范围扩大测试" --evidence "ref" --by tester)
+py2 evaluate "$ID13" --root-cause rc --decision fix --reason r --nodes n1 --by tester >/dev/null
+py2 fix "$ID13" --ref v1 --by tester >/dev/null
+py2 node-load "$ID13" --node n1 --evidence ev --by tester >/dev/null
+run "T13a add-node 在 pending_load 态加入" 0 "node_added=n2" \
+  py2 add-node "$ID13" --node n2 --by tester
+run "T13b n2 未加载时 verify 被拒（状态 pending_load）" 2 "不允许行为验证登记" \
+  py2 node-verify "$ID13" --node n1 --result pass --evidence evp --by tester
+run "T13c n2 未加载时 close 拒" 2 "关闭被拒绝" \
+  py2 close "$ID13" --by tester
+py2 node-load "$ID13" --node n2 --evidence ev2 --by tester >/dev/null
+py2 node-verify "$ID13" --node n1 --result pass --evidence evp --by tester >/dev/null
+py2 node-verify "$ID13" --node n2 --result pass --evidence evp2 --by tester >/dev/null
+run "T13d n1/n2 已验证但未经人工审核 → close 拒" 2 "人工审核" \
+  py2 close "$ID13" --by tester
+py2 node-review "$ID13" --node n1 --result pass --evidence evr --by human-audit >/dev/null
+run "T13e 仅 n1 审核通过 → close 拒（n2 缺审核）" 2 "n2" \
+  py2 close "$ID13" --by tester
+py2 node-review "$ID13" --node n2 --result pass --evidence evr2 --by human-audit >/dev/null
+run "T13f 双节点补齐审核后关闭" 0 "closed" \
+  py2 close "$ID13" --by tester
+
+echo ""
+echo "=== T14: 人工审核独立记录 ==="
+ID14=$(py2 register --node n1 --kind silent-check --summary "审核独立性测试" --evidence "ref" --by tester)
+py2 evaluate "$ID14" --root-cause rc --decision fix --reason r --nodes n1 --by tester >/dev/null
+py2 fix "$ID14" --ref v1 --by tester >/dev/null
+py2 node-load "$ID14" --node n1 --evidence ev --by tester >/dev/null
+py2 node-verify "$ID14" --node n1 --result pass --evidence evp --by tester >/dev/null
+run "T14a 节点自报 pass 但无人工审核 → close 拒" 2 "人工审核" \
+  py2 close "$ID14" --by tester
+run "T14b 人工审核 fail → blocked" 0 "human_review=fail" \
+  py2 node-review "$ID14" --node n1 --result fail --evidence "audit:evidence-insufficient" --by human-audit
+run "T14c blocked 后 close 拒" 2 "关闭被拒绝" \
+  py2 close "$ID14" --by tester
+
+echo ""
+echo "=== T15: 并发登记不丢记录 ==="
+L3="$ISOLATE_DIR/ledger3.json"
+py3() { python3 "$LEDGER_BIN" --ledger "$L3" "$@"; }
+for j in 1 2 3 4 5 6 7 8; do
+  py3 register --node "n$j" --kind concurrent --summary "并发写入事件_$j" --evidence "r$j" --by "t$j" >/dev/null &
+done
+wait
+CNT=$(py3 list | grep -c "concurrent")
+IDS=$(py3 list | grep "concurrent" | awk '{print $1}' | sort -u | wc -l)
+[[ "$CNT" == "8" && "$IDS" == "8" ]] && { echo "PASS: T15 并发登记 8/8 不丢且 ID 唯一（锁内按路径重读修复 inode 替换竞态）"; PASS=$((PASS + 1)); } || { echo "FAIL: T15 (count=$CNT unique=$IDS)"; FAILURES=$((FAILURES + 1)); }
+
+echo ""
+echo "=== T16: 被拒绝的操作不意外修改台账 ==="
+H_BEFORE=$(py2 show "$ID14" | grep -c '"at":')
+run "T16a 再次 close 被拒" 2 "关闭被拒绝" \
+  py2 close "$ID14" --by tester
+H_AFTER=$(py2 show "$ID14" | grep -c '"at":')
+[[ "$H_BEFORE" == "$H_AFTER" ]] \
+  && { echo "PASS: T16 拒绝操作后 history 长度不变（$H_BEFORE → $H_AFTER，无副作用）"; PASS=$((PASS + 1)); } \
+  || { echo "FAIL: T16 ($H_BEFORE → $H_AFTER)"; FAILURES=$((FAILURES + 1)); }
 
 echo ""
 echo "=== 汇总 ==="
