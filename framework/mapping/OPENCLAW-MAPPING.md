@@ -1,6 +1,6 @@
 # OpenClaw 映射文档
 
-> **Truth-State**: mapping document only. no framework patch. no external re-check.  
+> **Truth-State**: mapping document only. no framework patch. only the upstream default for `bootstrapTotalMaxChars` was re-checked on 2026-12-03.  
 > **Scope**: 单体映射 → 参见横向比较：`CROSS-RUNTIME-ADAPTER-MAP.md` / `RUNTIME-BACK-PRESSURE-REVIEW.md`
 
 > 通用工作节点框架 → OpenClaw 当前公开结构的映射参考。
@@ -52,7 +52,7 @@
 
 当前公开确认的默认预算：
 - 单文件：`bootstrapMaxChars=20000`
-- 总量：`bootstrapTotalMaxChars=150000`
+- 总量：`bootstrapTotalMaxChars=60000`（上游默认值，2026-12-03 复核：[源码](https://github.com/openclaw/openclaw/blob/a601e94da4c8756fe28fbf37fe7291b0fa92cecc/src/agents/embedded-agent-helpers/bootstrap.ts#L14)、[配置文档](https://github.com/openclaw/openclaw/blob/a601e94da4c8756fe28fbf37fe7291b0fa92cecc/docs/gateway/config-agents/workspace-and-bootstrap.md#L155-L166)；实例可覆写，不代表任何节点的实测配置。）
 
 ### 6. `lightContext`
 
