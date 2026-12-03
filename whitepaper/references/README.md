@@ -17,6 +17,8 @@
 | `palantir-ontology-aip-as-definition-domain-engineering.md` | Palantir Ontology 与 AIP 的外部工程参考（本体、定义域工程、企业 AI action surfaces） | unabsorbed / external engineering reference |
 | `mukherjee-chang-fluid-agency-functional-equivalence.md` | Mukherjee & Chang, "Fluid Agency in AI Systems" (WJLTA, 2026; arXiv:2601.02633) —— fluid agency, attribution unmappability, functional equivalence proposal | unabsorbed / legal theory reference |
 
+| [majid-hgc-governance-preserving-runtime-handover.md](majid-hgc-governance-preserving-runtime-handover.md) | Amjad Yousef Majid，HGC（arXiv:2611.40109v1）：跨执行方保留动作授权与未决效果 | unabsorbed / external governance protocol reference |
+
 ---
 
 *本目录存放白皮书级参考材料，含结构化引用卡和较长外部研究笔记。*
