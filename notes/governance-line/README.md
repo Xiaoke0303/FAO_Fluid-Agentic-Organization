@@ -18,6 +18,7 @@
 | `external-write-gate-maturity-note.md` | 治理线旁枝 — 工程审计记录 |
 | `human-state-governance-note.md` | 草案（Draft） |
 | `human-state-pre-absorption.md` | 旁枝（Sidecar） |
+| `over-governance-paralysis-and-empirical-first-note.md` | 旁枝观察（Sidecar Observation）— 过度治理瘫痪与安全×效率分层平衡 |
 
 > 历史条目说明：`consensus-not-evidence-aggregation.md` 与 `runtime-guard-candidate.md` 曾为冻结条目，文件已不在本目录，冻结状态不再重复登记。
 

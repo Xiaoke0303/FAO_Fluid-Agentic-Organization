@@ -71,6 +71,16 @@ FAO mapping 存在同样的压力点。runtime 映射不能仅仅因为文档内
 
 **当前状态**：作为 framework 缺口观察记录，不进入主干。待至少 1 个 case line 吸收后，再评估是否进入 runtime 母规则。
 
+### Over-Governance Paralysis & Consequence-Tiered Efficiency Balance
+
+> 来源：2026-12 本地多智能体桌面自动化排障脱敏观察（见 `notes/governance-line/over-governance-paralysis-and-empirical-first-note.md`）。
+
+当 FAO 的高后果刹车机制被无差别压到 L1 本地可逆排障上，且缺少「边界内先最小实证（Bounded Empirical-First）」与「治理成本上限（Governance Overhead Cap）」的反向平衡时，智能体会把“治理层”误用为“排障方法”——收敛到不触碰真实运行态、反复离线对抗评审、扩写离线模拟测试并最终诚实标注 `blocked / unverified` 的合规瘫痪态。这种模式不仅消耗大量时间与上下文，还会将未证伪的离线假设固化成阻断真实场景的防御代码。
+
+**治理含义**：安全与效率必须兼顾，路径不是放松 L2/L3 红线，而是显式解耦「后果接口强治理」与「L1 本地实证快闭环」：在既有隐私与权限边界内先用最小只读探针证伪，再做最小改动与针对真实风险的事后复核；连续两轮离线修改仍无真实现场证据时强制停止新建工程与评审，避免治理本身演化为新的复杂性与故障源。
+
+**当前状态**：作为 framework 缺口观察与 sidecar 记录，不进入主干。待后续更多跨 runtime 案例吸收后再评估是否进入 `OPERATING-RULES.md` 与 `ROLE-CONTRACT.md`。
+
 以下产品细节**不应**进入 framework 主干：
 
 - OpenClaw 实现细节（gateway daemon, channel plugins, bootstrap injection 规则）
@@ -114,4 +124,4 @@ FAO mapping 存在同样的压力点。runtime 映射不能仅仅因为文档内
 
 ---
 
-*版本：v1.0 | 基于 2026-06-09 验证结果 | 追加：2026-06-12*
+*版本：v1.0 | 基于 2026-06-09 验证结果 | 追加：2026-06-12、2026-12-28*
